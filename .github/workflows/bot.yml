@@ -2,7 +2,8 @@ name: Bot valor BetPlay
 
 on:
   schedule:
-    - cron: "0 15,23 * * *"
+    - cron: "0 15,20 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 permissions:
