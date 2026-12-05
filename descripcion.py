@@ -140,7 +140,7 @@ def _poisson_hasta(k: int, lam: float) -> float:
     return total
 
 
-def chequeo_promedio(info: dict, oid: str, deporte: str, prob: float) -> str | None:
+def chequeo_promedio(info: dict, oid: str, deporte: str, prob: float, lam_equipos: float | None = None) -> str | None:
     """Compara la probabilidad de Pinnacle con la de un partido 'típico'.
     Devuelve un texto corto, o None si no aplica (no es un total de fútbol)."""
     tipo = (info.get("tipo") or "").lower()
@@ -158,13 +158,17 @@ def chequeo_promedio(info: dict, oid: str, deporte: str, prob: float) -> str | N
     resto = resto.replace("team1", "").replace("team2", "").strip("-")
     if resto not in PROMEDIOS:
         return None
-    lam = PROMEDIOS[resto] * FACTOR_PERIODO.get((info.get("periodo") or "fulltime").lower(), 1.0)
-    if de_equipo:
-        lam /= 2
+    if lam_equipos:
+        lam = lam_equipos
+        base = f"Con los promedios de temporada de estos dos equipos se esperan ~{num(round(lam, 1))}"
+    else:
+        lam = PROMEDIOS[resto] * FACTOR_PERIODO.get((info.get("periodo") or "fulltime").lower(), 1.0)
+        if de_equipo:
+            lam /= 2
+        base = f"En un partido típico hay ~{num(round(lam, 1))} en promedio"
     k = math.floor(h)
     tipico = _poisson_hasta(k, lam) if lado == "under" else 1 - _poisson_hasta(k, lam)
-    texto = (f"En un partido típico hay ~{num(round(lam, 1))} en promedio, así que esto pasaría "
-             f"~{tipico:.0%} de las veces; Pinnacle dice {prob:.0%}.")
+    texto = f"{base}, así que esto pasaría ~{tipico:.0%} de las veces; Pinnacle dice {prob:.0%}."
     if abs(tipico - prob) > 0.20:
         return ("⚠️ <b>DATO RARO, REVISA ANTES</b>: " + texto +
                 " La diferencia es grande: puede que el mercado de BetPlay tenga otra línea u otras reglas "

@@ -74,6 +74,24 @@ def encabezado(p: dict, cache: dict) -> str:
             f"🗓️ {hora_co(p.get('startTime', ''))}")
 
 
+def _n(x, dec=1):
+    return "—" if x is None else f"{x:.{dec}f}".replace(".", ",")
+
+
+def texto_estadisticas(pr: dict, eq1: str, eq2: str) -> str:
+    l, v = pr["local"], pr["visita"]
+    filas = ["📈 <b>Temporada (API-Football)</b>"]
+    if l.get("forma") or v.get("forma"):
+        filas.append(f"• Forma últimos 5 (G/E/P): {escape(eq1)} {l.get('forma') or '—'} · "
+                     f"{escape(eq2)} {v.get('forma') or '—'}")
+    if l.get("gf") is not None or v.get("gf") is not None:
+        filas.append(f"• Goles por partido (a favor/en contra): {escape(eq1)} de local {_n(l.get('gf'))}/{_n(l.get('gc'))}"
+                     f" · {escape(eq2)} de visitante {_n(v.get('gf'))}/{_n(v.get('gc'))}")
+    if l.get("amarillas") is not None or v.get("amarillas") is not None:
+        filas.append(f"• Amarillas por partido: {escape(eq1)} {_n(l.get('amarillas'))} · {escape(eq2)} {_n(v.get('amarillas'))}")
+    return "\n".join(filas)
+
+
 def bloque_analisis(h: dict, info: dict, dep: str, pr: dict | None, acuerdo: bool | None,
                     eq1: str, eq2: str) -> str:
     prob = 1 / h["justa"]
@@ -88,9 +106,12 @@ def bloque_analisis(h: dict, info: dict, dep: str, pr: dict | None, acuerdo: boo
         f"3️⃣ Monto: ¼ del método Kelly = {porcentaje(h['stake'])} de la banca. Es bajo a propósito, "
         f"para aguantar rachas malas: esta apuesta se pierde {round((1 - prob) * 100)} de cada 100 veces.",
     ]
-    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, prob)
+    lam = pronosticos.esperado(pr, info) if pr else None
+    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, prob, lam)
     if chequeo:
         lineas.append("4️⃣ " + chequeo)
+    if pr and (pr.get("local") or {}).get("nombre"):
+        lineas.append(texto_estadisticas(pr, eq1, eq2))
     if pronosticos.activo():
         if not pr:
             lineas.append("🤖 Pronóstico: no disponible para este partido.")
@@ -102,7 +123,7 @@ def bloque_analisis(h: dict, info: dict, dep: str, pr: dict | None, acuerdo: boo
             elif acuerdo is False:
                 lineas.append("⚠️ El pronóstico NO la respalda: da menos probabilidad que Pinnacle (más riesgo).")
             else:
-                lineas.append("ℹ️ El pronóstico no cubre este tipo de apuesta (solo resultado y goles).")
+                lineas.append("ℹ️ El pronóstico de ganador no aplica a esta apuesta: guíate por las estadísticas de temporada.")
     return "\n".join(lineas)
 
 
@@ -127,7 +148,8 @@ def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
         pr = pronosticos.pronostico(eq1, eq2, p.get("startTime", ""))
         if pr:
             acuerdo = pronosticos.coincide(pr, info, h["oid"], 1 / h["justa"])
-    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, 1 / h["justa"]) or ""
+    lam = pronosticos.esperado(pr, info) if pr else None
+    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, 1 / h["justa"], lam) or ""
     if "DATO RARO" in chequeo:
         titulo = "🟠 <b>APUESTA PARA REVISAR</b> (dato raro)"
     elif acuerdo:
