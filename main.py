@@ -74,30 +74,54 @@ def encabezado(p: dict, cache: dict) -> str:
             f"🗓️ {hora_co(p.get('startTime', ''))}")
 
 
-def texto_pronostico(pr: dict | None, eq1: str, eq2: str, acuerdo: bool | None) -> str:
-    if not pronosticos.activo():
-        return ""
-    if not pr:
-        return "\n🤖 Pronóstico: no disponible para este partido"
-    linea = (f"\n🤖 Pronóstico API-Football: {escape(eq1)} {pr['p1']:.0%} · Empate {pr['px']:.0%} · "
-             f"{escape(eq2)} {pr['p2']:.0%}")
-    if acuerdo is True:
-        linea += "\n✅ <b>El pronóstico RESPALDA esta apuesta</b>"
-    elif acuerdo is False:
-        linea += "\n⚠️ El pronóstico NO respalda esta apuesta (más riesgo)"
-    else:
-        linea += "\nℹ️ El pronóstico no aplica a este tipo de apuesta"
-    return linea
+def bloque_analisis(h: dict, info: dict, dep: str, pr: dict | None, acuerdo: bool | None,
+                    eq1: str, eq2: str) -> str:
+    prob = 1 / h["justa"]
+    neto_100 = 100 * 10_000 * h["ventaja"]
+    lineas = [
+        "📊 <b>Análisis</b>",
+        f"1️⃣ Probabilidad real (Pinnacle, sin su comisión): <b>{prob:.0%}</b> → pasa más o menos "
+        f"{round(prob * 100)} de cada 100 veces.",
+        f"2️⃣ BetPlay paga {cuota(h['cuota'])} y lo justo es {cuota(h['justa'])}: te paga "
+        f"<b>{porcentaje(h['ventaja'])} de más</b>. En 100 apuestas así de $10.000 ganarías en promedio "
+        f"~{pesos(neto_100)} netos (no en una sola).",
+        f"3️⃣ Monto: ¼ del método Kelly = {porcentaje(h['stake'])} de la banca. Es bajo a propósito, "
+        f"para aguantar rachas malas: esta apuesta se pierde {round((1 - prob) * 100)} de cada 100 veces.",
+    ]
+    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, prob)
+    if chequeo:
+        lineas.append("4️⃣ " + chequeo)
+    if pronosticos.activo():
+        if not pr:
+            lineas.append("🤖 Pronóstico: no disponible para este partido.")
+        else:
+            lineas.append(f"🤖 Pronóstico API-Football: {escape(eq1)} {pr['p1']:.0%} · Empate {pr['px']:.0%} · "
+                          f"{escape(eq2)} {pr['p2']:.0%}")
+            if acuerdo is True:
+                lineas.append("✅ <b>El pronóstico RESPALDA esta apuesta</b> (da igual o más probabilidad que Pinnacle).")
+            elif acuerdo is False:
+                lineas.append("⚠️ El pronóstico NO la respalda: da menos probabilidad que Pinnacle (más riesgo).")
+            else:
+                lineas.append("ℹ️ El pronóstico no cubre este tipo de apuesta (solo resultado y goles).")
+    return "\n".join(lineas)
 
 
 def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
     eq1, eq2 = equipos(p, cache)
+    dep = deporte(p, cache)
+    info = cache["mercados"][h["mid"]]
     pr = acuerdo = None
-    if deporte(p, cache) == "soccer" and pronosticos.activo():
+    if dep == "soccer" and pronosticos.activo():
         pr = pronosticos.pronostico(eq1, eq2, p.get("startTime", ""))
         if pr:
-            acuerdo = pronosticos.coincide(pr, cache["mercados"][h["mid"]], h["oid"], 1 / h["justa"])
-    titulo = "⭐ <b>APUESTA RECOMENDADA</b>" if acuerdo else "🔵 <b>APUESTA CON VALOR</b>"
+            acuerdo = pronosticos.coincide(pr, info, h["oid"], 1 / h["justa"])
+    chequeo = descripcion.chequeo_promedio(info, h["oid"], dep, 1 / h["justa"]) or ""
+    if "DATO RARO" in chequeo:
+        titulo = "🟠 <b>APUESTA PARA REVISAR</b> (dato raro)"
+    elif acuerdo:
+        titulo = "⭐ <b>APUESTA RECOMENDADA</b>"
+    else:
+        titulo = "🔵 <b>APUESTA CON VALOR</b>"
     monto = f"{porcentaje(h['stake'])} de tu banca"
     if config.BANCA:
         monto = f"<b>{pesos(config.BANCA * h['stake'])}</b> ({monto})"
@@ -105,10 +129,9 @@ def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
             f"👉 Apuesta en BetPlay a:\n<b>{escape(d['apuesta'])}</b>\n"
             f"📍 Búscala en BetPlay en: <i>{escape(d['mercado'])}</i>\n"
             f"✔️ Ganas si: {escape(d['ganas_si'])}\n\n"
-            f"💰 Cuota BetPlay: <b>{cuota(h['cuota'])}</b> (lo justo sería {cuota(h['justa'])})\n"
-            f"📈 Ventaja: <b>+{porcentaje(h['ventaja'])}</b>\n"
-            f"🎯 Cuánto apostar: {monto}"
-            f"{texto_pronostico(pr, eq1, eq2, acuerdo)}\n\n"
+            f"💰 Cuota BetPlay: <b>{cuota(h['cuota'])}</b> · 📈 Ventaja: <b>+{porcentaje(h['ventaja'])}</b>\n"
+            f"🎯 Cuánto apostar: {monto}\n\n"
+            f"{bloque_analisis(h, info, dep, pr, acuerdo, eq1, eq2)}\n\n"
             f"<i>Confirma que BetPlay siga pagando {cuota(h['cuota'])} o más antes de apostar.</i>")
 
 

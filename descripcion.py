@@ -123,3 +123,50 @@ def describir(info: dict, oid: str, eq1: str, eq2: str, deporte: str) -> dict | 
                 "mercado": f"Total de {unidad.split(' (')[0]}" + (f" – {de_equipo}" if de_equipo else "")}
 
     return None  # hándicaps y demás: no se alertan hasta confirmar sus reglas
+
+
+# ---------------------------------------------------------------- chequeo de sentido común
+# Promedios típicos por partido completo en fútbol (ligas principales, aprox.)
+PROMEDIOS = {"": 2.7, "corners": 9.8, "yellow-cards": 4.2, "cards": 4.4, "bookings": 4.4, "red-cards": 0.2}
+FACTOR_PERIODO = {"fulltime": 1.0, "result": 1.0, "p1": 0.45, "p2": 0.55}
+
+
+def _poisson_hasta(k: int, lam: float) -> float:
+    termino, total = math.exp(-lam), 0.0
+    for i in range(k + 1):
+        if i:
+            termino *= lam / i
+        total += termino
+    return total
+
+
+def chequeo_promedio(info: dict, oid: str, deporte: str, prob: float) -> str | None:
+    """Compara la probabilidad de Pinnacle con la de un partido 'típico'.
+    Devuelve un texto corto, o None si no aplica (no es un total de fútbol)."""
+    tipo = (info.get("tipo") or "").lower()
+    if deporte != "soccer" or not (tipo.startswith("totals") or tipo.startswith("teamtotals")):
+        return None
+    lado = _lado(info["resultados"].get(oid, ""))
+    try:
+        h = float(info.get("handicap") or 0)
+    except (TypeError, ValueError):
+        return None
+    if lado not in ("over", "under") or h % 1 != 0.5:
+        return None
+    resto = tipo.replace("teamtotals", "").replace("totals", "").strip("-")
+    de_equipo = resto.endswith("team1") or resto.endswith("team2")
+    resto = resto.replace("team1", "").replace("team2", "").strip("-")
+    if resto not in PROMEDIOS:
+        return None
+    lam = PROMEDIOS[resto] * FACTOR_PERIODO.get((info.get("periodo") or "fulltime").lower(), 1.0)
+    if de_equipo:
+        lam /= 2
+    k = math.floor(h)
+    tipico = _poisson_hasta(k, lam) if lado == "under" else 1 - _poisson_hasta(k, lam)
+    texto = (f"En un partido típico hay ~{num(round(lam, 1))} en promedio, así que esto pasaría "
+             f"~{tipico:.0%} de las veces; Pinnacle dice {prob:.0%}.")
+    if abs(tipico - prob) > 0.20:
+        return ("⚠️ <b>DATO RARO, REVISA ANTES</b>: " + texto +
+                " La diferencia es grande: puede que el mercado de BetPlay tenga otra línea u otras reglas "
+                "(ej. contar la roja como 2). Si en BetPlay no ves exactamente esta línea y cuota, NO apuestes.")
+    return "✔️ Coherente con los promedios: " + texto
