@@ -83,6 +83,8 @@ def guardar_cache(c: dict) -> None:
 
 
 def cache_vencido(c: dict, dias: int = 7) -> bool:
+    if c.get("version") != config.VERSION_CATALOGO:
+        return True
     try:
         f = datetime.fromisoformat(c["actualizado"])
         return datetime.now(timezone.utc) - f > timedelta(days=dias)
@@ -133,15 +135,33 @@ def refrescar_catalogo(c: dict, avisos: list[str]) -> None:
     c["torneos"], c["nombres_torneos"], c["deporte_torneo"] = torneos, nombres_torneos, deporte_torneo
 
     mercados = {}
-    for m in lista(get("markets", language="es")):
+    for m in lista(get("markets")):
         if m.get("playerProp"):
             continue
         mercados[str(m["marketId"])] = {
             "nombre": m.get("marketName", ""),
+            "tipo": m.get("marketType", ""),
+            "periodo": m.get("period", ""),
+            "deporte_id": m.get("sportId"),
             "handicap": m.get("handicap"),
             "resultados": {str(o["outcomeId"]): o.get("outcomeName", "") for o in m.get("outcomes", [])},
         }
     c["mercados"] = mercados
+    # Doble oportunidad del partido completo (fútbol)
+    c["doble_oportunidad"] = None
+    for mid, info in mercados.items():
+        if str(info["tipo"]).lower() == "doublechance" and str(info["periodo"]).lower() == "fulltime" \
+                and info["deporte_id"] in (None, ids.get("soccer")):
+            mapa = {}
+            for oid, n in info["resultados"].items():
+                k = "".join(ch for ch in norm(n) if ch in "12x").upper()
+                mapa["X2" if k == "2X" else k] = oid
+            if set(mapa) == {"1X", "12", "X2"}:
+                c["doble_oportunidad"] = {"mid": mid, "resultados": mapa}
+                break
+    if not c["doble_oportunidad"]:
+        avisos.append("No encontré el mercado Doble oportunidad: las surebets cruzadas quedan apagadas")
+    c["version"] = config.VERSION_CATALOGO
     c.setdefault("participantes", {})
     c["actualizado"] = datetime.now(timezone.utc).isoformat()
 

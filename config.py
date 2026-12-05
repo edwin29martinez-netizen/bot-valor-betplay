@@ -4,7 +4,7 @@ import os
 # Casas: OddsPapi pide una consulta por cada casa.
 REFERENCIA = "pinnacle"          # casa "afilada" para calcular la cuota justa
 MI_CASA = "betplay"              # donde apuestas
-PAREJA_SUREBET = ""              # "" = surebets apagadas (ahorra consultas). Para activar: "betsson"
+PAREJA_SUREBET = "betsson"       # casa para surebets con BetPlay ("" = apagadas)
 
 # Ligas: (deporte, palabra del país/categoría, palabra del nombre del torneo)
 # Se buscan sin tildes y sin mayúsculas. Categoría vacía = cualquiera.
@@ -33,6 +33,9 @@ STAKE_MAXIMO = 0.02       # nunca más del 2 % de la banca
 
 # Filtros de surebet
 SUREBET_MINIMA = 0.01     # +1 %
+
+# Si cambia, el bot vuelve a descargar el catálogo de ligas y mercados
+VERSION_CATALOGO = 3
 
 # Horizonte: partidos que empiezan entre 15 min y 3 días desde ahora
 MINUTOS_MIN = 15

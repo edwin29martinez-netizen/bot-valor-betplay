@@ -12,12 +12,15 @@ import requests
 
 import analisis
 import config
+import descripcion
 import oddspapi
+import pronosticos
 
 ENVIADAS = Path(__file__).parent / "data" / "enviadas.json"
 CO = timezone(timedelta(hours=-5))
-CASAS = {"betplay": "BetPlay", "betsson": "Betsson", "bwin": "bwin", "stake": "Stake"}
 EMOJI = {"soccer": "⚽", "basketball": "🏀", "volleyball": "🏐"}
+CASAS = {"betplay": "BetPlay", "betsson": "Betsson", "bwin": "bwin", "stake": "Stake"}
+DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 
 
 def telegram(texto: str) -> None:
@@ -37,65 +40,104 @@ def pesos(x: float) -> str:
     return "$" + f"{x:,.0f}".replace(",", ".")
 
 
+def cuota(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+def porcentaje(x: float) -> str:
+    return f"{x * 100:.1f} %".replace(".", ",")
+
+
 def hora_co(iso: str) -> str:
     try:
         d = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(CO)
-        return d.strftime("%d/%m %I:%M %p").lower()
+        h = d.strftime("%I:%M").lstrip("0")
+        return f"{DIAS[d.weekday()]} {d.strftime('%d/%m')} · {h} {'a. m.' if d.hour < 12 else 'p. m.'}"
     except Exception:
         return iso
 
 
+def equipos(p: dict, cache: dict) -> tuple[str, str]:
+    return (cache["participantes"].get(str(p.get("participant1Id")), "Local"),
+            cache["participantes"].get(str(p.get("participant2Id")), "Visitante"))
+
+
+def deporte(p: dict, cache: dict) -> str:
+    return cache["deporte_torneo"].get(str(p.get("tournamentId")), "")
+
+
 def encabezado(p: dict, cache: dict) -> str:
+    eq1, eq2 = equipos(p, cache)
     tid = str(p.get("tournamentId"))
-    dep = cache["deporte_torneo"].get(tid, "")
-    eq1 = cache["participantes"].get(str(p.get("participant1Id")), "Local")
-    eq2 = cache["participantes"].get(str(p.get("participant2Id")), "Visitante")
-    return (f"{EMOJI.get(dep, '🎯')} <b>{escape(cache['nombres_torneos'].get(tid, ''))}</b>\n"
-            f"{escape(eq1)} vs {escape(eq2)} — {hora_co(p.get('startTime', ''))}")
+    return (f"{EMOJI.get(deporte(p, cache), '🎯')} {escape(cache['nombres_torneos'].get(tid, ''))}\n"
+            f"🏟️ <b>{escape(eq1)}</b> (local) vs <b>{escape(eq2)}</b> (visitante)\n"
+            f"🗓️ {hora_co(p.get('startTime', ''))}")
 
 
-def nombre_mercado(info: dict) -> str:
-    n = info["nombre"]
-    h = info.get("handicap")
-    if h not in (None, 0, 0.0) and str(h) not in n:
-        n += f" ({h:g})" if isinstance(h, (int, float)) else f" ({h})"
-    return n
+def texto_pronostico(pr: dict | None, eq1: str, eq2: str, acuerdo: bool | None) -> str:
+    if not pronosticos.activo():
+        return ""
+    if not pr:
+        return "\n🤖 Pronóstico: no disponible para este partido"
+    linea = (f"\n🤖 Pronóstico API-Football: {escape(eq1)} {pr['p1']:.0%} · Empate {pr['px']:.0%} · "
+             f"{escape(eq2)} {pr['p2']:.0%}")
+    if acuerdo is True:
+        linea += "\n✅ <b>El pronóstico RESPALDA esta apuesta</b>"
+    elif acuerdo is False:
+        linea += "\n⚠️ El pronóstico NO respalda esta apuesta (más riesgo)"
+    else:
+        linea += "\nℹ️ El pronóstico no aplica a este tipo de apuesta"
+    return linea
 
 
-def msg_valor(p: dict, h: dict, cache: dict) -> str:
-    info = cache["mercados"][h["mid"]]
-    stake = f"{h['stake'] * 100:.1f} % de tu banca"
+def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
+    eq1, eq2 = equipos(p, cache)
+    pr = acuerdo = None
+    if deporte(p, cache) == "soccer" and pronosticos.activo():
+        pr = pronosticos.pronostico(eq1, eq2, p.get("startTime", ""))
+        if pr:
+            acuerdo = pronosticos.coincide(pr, cache["mercados"][h["mid"]], h["oid"], 1 / h["justa"])
+    titulo = "⭐ <b>APUESTA RECOMENDADA</b>" if acuerdo else "🔵 <b>APUESTA CON VALOR</b>"
+    monto = f"{porcentaje(h['stake'])} de tu banca"
     if config.BANCA:
-        stake += f" ≈ <b>{pesos(config.BANCA * h['stake'])}</b>"
-    return (f"🔵 <b>VALOR EN BETPLAY</b>\n{encabezado(p, cache)}\n\n"
-            f"Mercado: {escape(nombre_mercado(info))}\n"
-            f"✅ Jugar: <b>{escape(info['resultados'].get(h['oid'], h['oid']))}</b>\n"
-            f"💰 BetPlay paga <b>{h['cuota']:.2f}</b> · justa (Pinnacle): {h['justa']:.2f}\n"
-            f"📈 Ventaja: <b>{h['ventaja'] * 100:+.1f} %</b>\n"
-            f"🎯 Stake: {stake}\n\n"
-            f"<i>Verifica que la cuota en BetPlay siga igual antes de apostar.</i>")
+        monto = f"<b>{pesos(config.BANCA * h['stake'])}</b> ({monto})"
+    return (f"{titulo}\n{encabezado(p, cache)}\n\n"
+            f"👉 Apuesta en BetPlay a:\n<b>{escape(d['apuesta'])}</b>\n"
+            f"📍 Búscala en BetPlay en: <i>{escape(d['mercado'])}</i>\n"
+            f"✔️ Ganas si: {escape(d['ganas_si'])}\n\n"
+            f"💰 Cuota BetPlay: <b>{cuota(h['cuota'])}</b> (lo justo sería {cuota(h['justa'])})\n"
+            f"📈 Ventaja: <b>+{porcentaje(h['ventaja'])}</b>\n"
+            f"🎯 Cuánto apostar: {monto}"
+            f"{texto_pronostico(pr, eq1, eq2, acuerdo)}\n\n"
+            f"<i>Confirma que BetPlay siga pagando {cuota(h['cuota'])} o más antes de apostar.</i>")
 
 
-def msg_surebet(p: dict, h: dict, cache: dict) -> str:
-    info = cache["mercados"][h["mid"]]
-    lineas = []
-    tope_superado = False
-    for oid, (cuota, casa, frac) in h["reparto"].items():
-        res = escape(info["resultados"].get(oid, oid))
-        if config.MONTO_SUREBET:
-            monto = config.MONTO_SUREBET * frac
-            tope_superado |= monto * cuota > config.TOPE_PREMIO
-            lineas.append(f"• {CASAS.get(casa, casa)}: <b>{res}</b> @ {cuota:.2f} → {pesos(monto)}")
-        else:
-            lineas.append(f"• {CASAS.get(casa, casa)}: <b>{res}</b> @ {cuota:.2f} → {frac * 100:.1f} % del monto")
+def _pierna(casa: str, apuesta: str, c: float, frac: float) -> tuple[str, bool]:
+    if config.MONTO_SUREBET:
+        monto = config.MONTO_SUREBET * frac
+        return (f"• En <b>{CASAS.get(casa, casa)}</b>: <b>{escape(apuesta)}</b>\n"
+                f"   cuota {cuota(c)} → apuesta <b>{pesos(monto)}</b> (si gana recibes {pesos(monto * c)})",
+                monto * c > config.TOPE_PREMIO)
+    return (f"• En <b>{CASAS.get(casa, casa)}</b>: <b>{escape(apuesta)}</b>\n"
+            f"   cuota {cuota(c)} → {porcentaje(frac)} del monto total", False)
+
+
+def msg_surebet(p: dict, piernas: list[tuple[str, str, float, float]], ganancia: float, cache: dict) -> str:
+    lineas, tope = [], False
+    for casa, apuesta, c, frac in piernas:
+        t, alto = _pierna(casa, apuesta, c, frac)
+        lineas.append(t)
+        tope |= alto
     extra = ""
     if config.MONTO_SUREBET:
-        extra = f"\nGanancia aprox.: <b>{pesos(config.MONTO_SUREBET * h['ganancia'])}</b> sobre {pesos(config.MONTO_SUREBET)}"
-    if tope_superado:
+        extra = (f"\n\n💵 Pase lo que pase ganas aprox. <b>{pesos(config.MONTO_SUREBET * ganancia)}</b> "
+                 f"sobre {pesos(config.MONTO_SUREBET)}")
+    if tope:
         extra += "\n⚠️ Algún premio supera $2.513.952: te retendrían 20 %. Baja el monto."
-    return (f"🟢 <b>SUREBET {h['ganancia'] * 100:.1f} %</b>\n{encabezado(p, cache)}\n\n"
-            f"Mercado: {escape(nombre_mercado(info))}\n" + "\n".join(lineas) + extra +
-            "\n\n<i>Apuesta primero la cuota más alta y verifica ambas antes.</i>")
+    cuantas = {2: "LAS DOS", 3: "LAS TRES"}.get(len(piernas), "TODAS LAS")
+    return (f"🟢 <b>SUREBET +{porcentaje(ganancia)}</b> (ganancia casi segura)\n"
+            f"{encabezado(p, cache)}\n\nHaz {cuantas} apuestas:\n" + "\n".join(lineas) + extra +
+            "\n\n<i>Confirma todas las cuotas antes. Apuesta primero la de cuota más alta.</i>")
 
 
 def cargar_enviadas() -> dict:
@@ -122,6 +164,35 @@ def en_horizonte(p: dict, ahora: datetime) -> bool:
     return ahora + timedelta(minutes=config.MINUTOS_MIN) <= inicio <= ahora + timedelta(days=config.DIAS_MAX)
 
 
+def mensajes_del_partido(p: dict, cache: dict) -> list[tuple[str, str]]:
+    """Lista de (clave, mensaje) para un partido."""
+    eq1, eq2 = equipos(p, cache)
+    dep = deporte(p, cache)
+    salida = []
+    for h in analisis.buscar_valor(p, cache["mercados"]):
+        d = descripcion.describir(cache["mercados"][h["mid"]], h["oid"], eq1, eq2, dep)
+        if d:
+            salida.append((f"valor|{p['fixtureId']}|{h['mid']}|{h['oid']}", msg_valor(p, h, d, cache)))
+    for h in analisis.buscar_surebets(p, cache["mercados"]):
+        info = cache["mercados"][h["mid"]]
+        piernas = []
+        for oid, (c, casa, frac) in h["reparto"].items():
+            d = descripcion.describir(info, oid, eq1, eq2, dep)
+            if not d:
+                piernas = []
+                break
+            piernas.append((casa, d["apuesta"], c, frac))
+        if piernas:
+            salida.append((f"surebet|{p['fixtureId']}|{h['mid']}|", msg_surebet(p, piernas, h["ganancia"], cache)))
+    textos = {"1X": f"{eq1} gana o empata", "X2": f"{eq2} gana o empata", "12": "Gana cualquiera (no empate)",
+              "1": f"Gana {eq1}", "X": "Empate", "2": f"Gana {eq2}"}
+    for h in analisis.buscar_surebets_cruzadas(p, cache.get("doble_oportunidad")):
+        piernas = [(casa, textos[res] + (" (Doble oportunidad)" if len(res) == 2 else " (Resultado final)"), c, frac)
+                   for casa, res, c, frac in h["piernas"]]
+        salida.append((f"cruzada|{p['fixtureId']}|{h['oid']}", msg_surebet(p, piernas, h["ganancia"], cache)))
+    return salida
+
+
 def main() -> int:
     cache = oddspapi.cargar_cache()
     if oddspapi.cache_vencido(cache):
@@ -143,21 +214,19 @@ def main() -> int:
     oddspapi.guardar_cache(cache)
 
     enviadas = cargar_enviadas()
-    n_valor = n_sure = 0
+    enviados = 0
     try:
         for p in sorted(partidos, key=lambda x: x.get("startTime", "")):
-            for h in analisis.buscar_valor(p, cache["mercados"]) + analisis.buscar_surebets(p, cache["mercados"]):
-                clave = f"{h['tipo']}|{p['fixtureId']}|{h['mid']}|{h.get('oid', '')}"
+            for clave, texto in mensajes_del_partido(p, cache):
                 if clave in enviadas:
                     continue
-                telegram(msg_valor(p, h, cache) if h["tipo"] == "valor" else msg_surebet(p, h, cache))
+                telegram(texto)
                 enviadas[clave] = ahora.isoformat()
-                n_valor += h["tipo"] == "valor"
-                n_sure += h["tipo"] == "surebet"
+                enviados += 1
     finally:
         guardar_enviadas(enviadas)
-    print(f"Partidos revisados: {len(partidos)} | valor: {n_valor} | surebets: {n_sure} | "
-          f"consultas usadas: {oddspapi.consultas}")
+    print(f"Partidos revisados: {len(partidos)} | alertas: {enviados} | consultas OddsPapi: {oddspapi.consultas}"
+          f" | consultas API-Football: {pronosticos.consultas}")
     return 0
 
 

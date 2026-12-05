@@ -88,3 +88,40 @@ def buscar_surebets(partido: dict, mercados_info: dict) -> list[dict]:
             reparto = {oid: (c, casa, (1 / c) / suma) for oid, (c, casa) in mejor.items()}
             hallazgos.append({"tipo": "surebet", "mid": mid, "ganancia": ganancia, "reparto": reparto})
     return hallazgos
+
+
+# 1X2 (mercado 101): 101 = local (1), 102 = empate (X), 103 = visitante (2)
+CRUCES = [("1X", "103", "2"), ("X2", "101", "1"), ("12", "102", "X")]
+
+
+def buscar_surebets_cruzadas(partido: dict, doble: dict | None) -> list[dict]:
+    """Doble oportunidad en una casa + el resultado contrario en otra.
+    Ej.: BetPlay 'local o empate' + Betsson 'gana visitante'."""
+    if not doble:
+        return []
+    libros = partido.get("bookmakerOdds") or {}
+    casas = [c for c in (config.MI_CASA, config.PAREJA_SUREBET) if c and c in libros]
+    if len(casas) < 2:
+        return []
+    hallazgos = []
+    for nombre_doble, oid_simple, nombre_simple in CRUCES:
+        oid_doble = doble["resultados"].get(nombre_doble)
+        if not oid_doble:
+            continue
+        for casa_a in casas:          # casa de la doble oportunidad
+            for casa_b in casas:      # casa del resultado contrario
+                if casa_a == casa_b:
+                    continue
+                c1 = precios_mercado(libros[casa_a], doble["mid"]).get(oid_doble)
+                c2 = precios_mercado(libros[casa_b], "101").get(oid_simple)
+                if not c1 or not c2:
+                    continue
+                suma = 1 / c1 + 1 / c2
+                ganancia = 1 / suma - 1
+                if ganancia >= config.SUREBET_MINIMA:
+                    hallazgos.append({
+                        "tipo": "cruzada", "mid": "cruzada", "oid": f"{nombre_doble}-{casa_a}",
+                        "ganancia": ganancia,
+                        "piernas": [(casa_a, nombre_doble, c1, (1 / c1) / suma),
+                                    (casa_b, nombre_simple, c2, (1 / c2) / suma)]})
+    return hallazgos
