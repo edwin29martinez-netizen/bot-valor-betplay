@@ -170,3 +170,40 @@ def chequeo_promedio(info: dict, oid: str, deporte: str, prob: float) -> str | N
                 " La diferencia es grande: puede que el mercado de BetPlay tenga otra línea u otras reglas "
                 "(ej. contar la roja como 2). Si en BetPlay no ves exactamente esta línea y cuota, NO apuestes.")
     return "✔️ Coherente con los promedios: " + texto
+
+
+# ---------------------------------------------------------------- contraparte para surebet manual
+CALCULADORA = "https://claude.ai/artifact/PVaJXghQUqrqK57Gji74mC"
+
+
+def contraparte(info: dict, oid: str, eq1: str, eq2: str, deporte: str, cuota_betplay: float) -> dict | None:
+    """Qué apostar en OTRA casa para cubrir la apuesta de BetPlay, y la cuota mínima para que sea surebet.
+    Solo para mercados de dos lados (o 1X2 contra doble oportunidad)."""
+    tipo = (info.get("tipo") or "").lower()
+    lado = _lado(info["resultados"].get(oid, ""))
+    texto = None
+    if tipo == "1x2" and deporte == "soccer":
+        per = (info.get("periodo") or "fulltime").lower()
+        parte = PARTES["soccer"].get(per, "") if per in ("p1", "p2") else ""
+        texto = {"1": (f"{eq2} gana o empata", "Doble oportunidad"),
+                 "2": (f"{eq1} gana o empata", "Doble oportunidad"),
+                 "x": ("Gana cualquiera de los dos (no empate)", "Doble oportunidad")}.get(lado)
+        if texto:
+            texto = (texto[0] + (f" ({parte})" if parte else ""), texto[1])
+    elif tipo == "doublechance":
+        otro = {"1x": "2", "x2": "1", "2x": "1", "12": "x"}.get(lado)
+        if otro:
+            d = describir({**info, "tipo": "1x2", "resultados": {"o": otro}}, "o", eq1, eq2, deporte)
+            texto = (d["apuesta"], d["mercado"]) if d else None
+    elif len(info.get("resultados", {})) == 2:
+        otro_oid = next((o for o in info["resultados"] if o != oid), None)
+        d = describir(info, otro_oid, eq1, eq2, deporte) if otro_oid else None
+        texto = (d["apuesta"], d["mercado"]) if d else None
+    if not texto or cuota_betplay <= 1:
+        return None
+    resto = 1 - 1 / cuota_betplay
+    if resto <= 0:
+        return None
+    return {"apuesta": texto[0], "mercado": texto[1],
+            "minima": 1 / resto,                       # desde aquí no pierdes
+            "buena": 1 / (1 / 1.01 - 1 / cuota_betplay) if 1 / 1.01 > 1 / cuota_betplay else None}  # +1 %

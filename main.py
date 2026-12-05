@@ -106,6 +106,18 @@ def bloque_analisis(h: dict, info: dict, dep: str, pr: dict | None, acuerdo: boo
     return "\n".join(lineas)
 
 
+def bloque_surebet_manual(info: dict, h: dict, eq1: str, eq2: str, dep: str) -> str:
+    c = descripcion.contraparte(info, h["oid"], eq1, eq2, dep, h["cuota"])
+    if not c:
+        return ""
+    buena = f" (desde <b>{cuota(c['buena'])}</b> ganas +1 % o más)" if c.get("buena") else ""
+    return (f"🔁 <b>¿Surebet con otra casa?</b>\n"
+            f"Busca en Wplay, Betsson, Codere u otra casa colombiana:\n"
+            f"<b>{escape(c['apuesta'])}</b> (mercado <i>{escape(c['mercado'])}</i>)\n"
+            f"Si alguna paga <b>más de {cuota(c['minima'])}</b>, es SUREBET{buena}.\n"
+            f"Calcula los montos aquí: {descripcion.CALCULADORA}\n\n")
+
+
 def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
     eq1, eq2 = equipos(p, cache)
     dep = deporte(p, cache)
@@ -132,6 +144,7 @@ def msg_valor(p: dict, h: dict, d: dict, cache: dict) -> str:
             f"💰 Cuota BetPlay: <b>{cuota(h['cuota'])}</b> · 📈 Ventaja: <b>+{porcentaje(h['ventaja'])}</b>\n"
             f"🎯 Cuánto apostar: {monto}\n\n"
             f"{bloque_analisis(h, info, dep, pr, acuerdo, eq1, eq2)}\n\n"
+            f"{bloque_surebet_manual(info, h, eq1, eq2, dep)}"
             f"<i>Confirma que BetPlay siga pagando {cuota(h['cuota'])} o más antes de apostar.</i>")
 
 

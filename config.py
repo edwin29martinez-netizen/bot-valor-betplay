@@ -4,7 +4,7 @@ import os
 # Casas: OddsPapi pide una consulta por cada casa.
 REFERENCIA = "pinnacle"          # casa "afilada" para calcular la cuota justa
 MI_CASA = "betplay"              # donde apuestas
-PAREJA_SUREBET = "betsson"       # casa para surebets con BetPlay ("" = apagadas)
+PAREJA_SUREBET = ""              # surebets automáticas apagadas: las cuotas de Betsson en OddsPapi no son las de Colombia
 
 # Ligas: (deporte, palabra del país/categoría, palabra del nombre del torneo)
 # Se buscan sin tildes y sin mayúsculas. Categoría vacía = cualquiera.
